@@ -20,7 +20,7 @@ jobs:
     env:
       # cuOpt 26.12 nightly used while preparing the next release (same pin in both workflows).
       # At release: set CUOPT_VERSION to the released version and delete the two UV_* lines.
-      CUOPT_VERSION: '26.12.0a134.post261209050539'
+      CUOPT_VERSION: '26.12.0a147.post261211050606'
       UV_PRERELEASE: allow
       UV_EXTRA_INDEX_URL: https://pypi.anaconda.org/rapidsai-wheels-nightly/simple https://pypi.nvidia.com
 
