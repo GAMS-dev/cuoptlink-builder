@@ -830,10 +830,16 @@ int main(int argc, char *argv[])
   status = cuOptSolve(problem, settings, &solution);
   if (status != CUOPT_SUCCESS) {
     char errmsg[1024] = "";
+    // cuOptSolve returns no solution object if cuOpt throws (since 26.12 also for rejected QCPs),
+    // so the reason cannot be queried
     if (solution)
       cuOptGetErrorString(solution, errmsg, sizeof(errmsg));
-    printOut(gev, "Error solving problem (cuOpt status %d): %s\n", status, errmsg);
+    printOut(gev, "Error solving problem (cuOpt status %d): %s\n", status,
+             errmsg[0] ? errmsg : "cuOpt did not return a reason.");
     if (status == CUOPT_VALIDATION_ERROR) {
+      if (!errmsg[0] && num_quad_constraints > 0)
+        printOut(gev, "       cuOpt rejected the model, most likely because a quadratic constraint is not convex.\n"
+                 "       Cones x'x =l= y*y and x'x =l= 2*y*z need nonnegative lower bounds on y and z.\n");
       gmoSolveStatSet(gmo, gmoSolveStat_Capability);
       gmoModelStatSet(gmo, gmoModelStat_NoSolutionReturned);
     } else {

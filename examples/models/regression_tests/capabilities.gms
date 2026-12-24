@@ -50,3 +50,22 @@ execute '"%gams.sysDir%gams" miqcp_sub.gms miqcp=cuopt lo=2 lf=miqcp_sub.log o=m
 abort$(errorLevel = 0) 'GAMS must refuse cuopt as MIQCP solver';
 execute 'grep -q "cannot solve MIQCPs" miqcp_sub.log';
 abort$errorLevel 'MIQCP refusal message not found in the log';
+
+* --- Non-convex quadratic constraint: cuOpt rejects the model in the solve, and the log must say why.
+* Run as a separate job to check its log (keep the searched word out of the file and symbol names).
+$onEcho > qcrej_sub.gms
+Positive Variable x1, x2;
+Free Variable z;
+x1.up = 10; x2.up = 10;
+Equations obj, q;
+obj.. z =e= x1 + x2;
+q..   sqr(x1) + sqr(x2) =g= 1;
+Model m /all/;
+Solve m minimizing z using qcp;
+abort$(m.solvestat <> %solveStat.capabilityProblems%) 'unexpected solve status', m.solvestat;
+abort$(m.modelstat <> %modelStat.noSolutionReturned%) 'unexpected model status', m.modelstat;
+$offEcho
+execute '"%gams.sysDir%gams" qcrej_sub.gms qcp=cuopt lo=2 lf=qcrej_sub.log o=qcrej_sub.lst';
+abort$errorLevel 'non-convex QCP: unexpected status, see qcrej_sub.lst';
+execute 'grep -q "convex" qcrej_sub.log';
+abort$errorLevel 'non-convex QCP: reason for the rejection not found in the log';
