@@ -80,3 +80,12 @@ Model mQeq /obj5, sphere/;
 Solve mQeq minimizing z using qcp;
 abort$(mQeq.solvestat <> %solveStat.capabilityProblems%) 'quadratic equality: unexpected solve status', mQeq.solvestat;
 abort$(mQeq.modelstat <> %modelStat.noSolutionReturned%) 'quadratic equality: unexpected model status', mQeq.modelstat;
+
+* --- Errors before the solve: solve status 9 (setup failure) instead of 13 (system failure)
+$onEcho > cuopt.op2
+prob_read thisfiledoesnotexist.mps
+$offEcho
+mInf.optfile = 2;
+Solve mInf minimizing z using lp;
+abort$(mInf.solvestat <> %solveStat.setupFailure%) 'setup error: unexpected solve status', mInf.solvestat;
+abort$(mInf.modelstat <> %modelStat.errorNoSolution%) 'setup error: unexpected model status', mInf.modelstat;

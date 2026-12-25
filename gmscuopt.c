@@ -183,7 +183,7 @@ int main(int argc, char *argv[])
   status = cuOptCreateSolverSettings(&settings);
   if (status != CUOPT_SUCCESS) {
     printOut(gev, "Error creating solver settings: %d\n", status);
-    goto DONE;
+    goto SETUP_ERROR;
   }
 
   // Setup miptrace facility if option is enabled
@@ -196,7 +196,7 @@ int main(int argc, char *argv[])
       if (mip_trace_open(fln_mip_trace, "cuOpt", gmoOptFile(gmo), gmoNameInput(gmo, sval2)))
       {
         printOut(gev, "Error opening trace file >%s<!", sval2);
-        goto DONE;
+        goto SETUP_ERROR;
       }
     }
     else
@@ -211,7 +211,7 @@ int main(int argc, char *argv[])
     status = cuOptSetMIPGetSolutionCallback(settings, mip_get_solution_cb, &context);
     if (status != CUOPT_SUCCESS) {
       printOut(gev, "Error setting get-solution callback: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
   }
 
@@ -243,28 +243,28 @@ int main(int argc, char *argv[])
     status = cuOptSetIntegerParameter(settings, CUOPT_NUM_CPU_THREADS, threads);
     if (status != CUOPT_SUCCESS) {
       printOut(gev, "Error setting number of CPU threads: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
   }
   if (gevGetIntOpt(gev, gevIterLim) < ITERLIM_INFINITY) {
     status = cuOptSetIntegerParameter(settings, CUOPT_ITERATION_LIMIT, gevGetIntOpt(gev, gevIterLim));
     if (status != CUOPT_SUCCESS) {
       printOut(gev, "Error setting iteration limit: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
   }
   if (gevGetIntOpt(gev, gevNodeLim) > 0) { // GAMS nodlim=0 means no limit
     status = cuOptSetIntegerParameter(settings, CUOPT_NODE_LIMIT, gevGetIntOpt(gev, gevNodeLim));
     if (status != CUOPT_SUCCESS) {
       printOut(gev, "Error setting node limit: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
   }
   if (gevGetDblOpt(gev, gevResLim) < RESLIM_INFINITY) {
     status = cuOptSetFloatParameter(settings, CUOPT_TIME_LIMIT, gevGetDblOpt(gev, gevResLim));
     if (status != CUOPT_SUCCESS) {
       printOut(gev, "Error setting time limit: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
   }
   if (gmoModelType(gmo) == gmoProc_mip || gmoModelType(gmo) == gmoProc_miqcp)
@@ -272,7 +272,7 @@ int main(int argc, char *argv[])
     status = cuOptSetFloatParameter(settings, CUOPT_MIP_ABSOLUTE_GAP, gevGetDblOpt(gev, gevOptCA));
     if (status != CUOPT_SUCCESS) {
       printOut(gev, "Error setting absolute gap: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
     // cuOpt only accepts mip_relative_gap in [0, 0.1]
     double optcr = gevGetDblOpt(gev, gevOptCR);
@@ -284,7 +284,7 @@ int main(int argc, char *argv[])
     status = cuOptSetFloatParameter(settings, CUOPT_MIP_RELATIVE_GAP, optcr);
     if (status != CUOPT_SUCCESS) {
       printOut(gev, "Error setting relative gap: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
   }
 
@@ -302,19 +302,19 @@ int main(int argc, char *argv[])
       status = cuOptSetIntegerParameter(settings, optname, ival);
       if (status != CUOPT_SUCCESS) {
         printOut(gev, "Error setting integer option >%s<: %d\n", optname, status);
-        goto DONE;
+        goto SETUP_ERROR;
       }
     } else if(data_type == optDataDouble) {
       status = cuOptSetFloatParameter(settings, optname, dval);
       if (status != CUOPT_SUCCESS) {
         printOut(gev, "Error setting float option >%s<: %d\n", optname, status);
-        goto DONE;
+        goto SETUP_ERROR;
       }
     } else if(data_type == optDataString) {
       status = cuOptSetParameter(settings, optname, sval);
       if (status != CUOPT_SUCCESS) {
         printOut(gev, "Error setting string option >%s<: %d\n", optname, status);
-        goto DONE;
+        goto SETUP_ERROR;
       }
     }
   }
@@ -327,14 +327,14 @@ int main(int argc, char *argv[])
     if (status != CUOPT_SUCCESS)
     {
       printOut(gev, "Error querying method option.\n");
-      goto DONE;
+      goto SETUP_ERROR;
     }
     cuopt_int_t num_gpus;
     status = cuOptGetIntegerParameter(settings, CUOPT_NUM_GPUS, &num_gpus);
     if (status != CUOPT_SUCCESS)
     {
       printOut(gev, "Error querying num_gpus option.\n");
-      goto DONE;
+      goto SETUP_ERROR;
     }
     // multi-GPU PDLP rejects initial solutions
     int multigpu_pdlp = chosen_method == CUOPT_METHOD_PDLP && (num_gpus == -1 || num_gpus > 1);
@@ -374,7 +374,7 @@ int main(int argc, char *argv[])
       if (pstatus != CUOPT_SUCCESS || dstatus != CUOPT_SUCCESS)
       {
         printOut(gev, "Error setting %s solution for LP.\n", pstatus != CUOPT_SUCCESS ? "primal" : "dual");
-        goto DONE;
+        goto SETUP_ERROR;
       }
       printOut(gev, "Initial primal and dual solutions have been set.\n");
     }
@@ -477,7 +477,7 @@ int main(int argc, char *argv[])
         (constraint_sense == NULL) ||
         (variable_types == NULL)) {
       printOut(gev, "Could not allocate arrays\n");
-      goto DONE;
+      goto SETUP_ERROR;
     }
 
     int *temp_equ_types = malloc(num_constraints * sizeof(int));
@@ -486,7 +486,7 @@ int main(int argc, char *argv[])
     {
       printOut(gev, "gmoGetEquType failed. Status: %d\n", status);
       free(temp_equ_types);
-      goto DONE;
+      goto SETUP_ERROR;
     }
 
     for (int i = 0; i < num_constraints; i++)
@@ -518,7 +518,7 @@ int main(int argc, char *argv[])
     {
       printOut(gev, "gmoGetVarType failed. Status: %d\n", status);
       free(temp_var_types);
-      goto DONE;
+      goto SETUP_ERROR;
     }
 
     for (int j = 0; j < num_variables; j++)
@@ -542,7 +542,7 @@ int main(int argc, char *argv[])
         printOut(gev, "ERROR: Unsupported variable type %d for column %d.\n", temp_var_types[j], j);
         variable_types[j] = CUOPT_CONTINUOUS; // avoid passing an uninitialized value to cuOpt
         free(temp_var_types);
-        goto DONE;
+        goto SETUP_ERROR;
       }
     }
     free(temp_var_types);
@@ -573,21 +573,21 @@ int main(int argc, char *argv[])
     if (status)
     {
       printOut(gev, "gmoGetVarLower failed. Status: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
 
     status = gmoGetVarUpper(gmo, upper_bounds);
     if (status)
     {
       printOut(gev, "gmoGetVarUpper failed. Status: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
 
     status = gmoGetRhs(gmo, orig_rhs);
     if (status)
     {
       printOut(gev, "gmoGetRhs failed. Status: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
 
     nnz = 0;
@@ -605,7 +605,7 @@ int main(int argc, char *argv[])
         if (status)
         {
           printOut(gev, "gmoGetRowSparse %d failed. Status: %d\n", i, status);
-          goto DONE;
+          goto SETUP_ERROR;
         }
 
         constraint_sense[lin_row] = orig_sense[i];
@@ -620,7 +620,7 @@ int main(int argc, char *argv[])
     status = gmoGetObjVector(gmo, objective_coefficients, NULL);
     if (status) {
       printOut(gev, "gmoGetObjVector failed. Status: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
 
     status = cuOptCreateProblem(
@@ -642,7 +642,7 @@ int main(int argc, char *argv[])
     if (status != CUOPT_SUCCESS)
     {
       printOut(gev, "Error creating linear base problem from GAMS model: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
 
     if (is_qcp)
@@ -686,7 +686,7 @@ int main(int argc, char *argv[])
         if (status != CUOPT_SUCCESS)
         {
           printOut(gev, "Error setting quadratic objective: %d\n", status);
-          goto DONE;
+          goto SETUP_ERROR;
         }
       }
     }
@@ -724,7 +724,7 @@ int main(int argc, char *argv[])
           printOut(gev, "gmoGetRowSparse %d failed. Status: %d\n", i, gstatus);
           free(temp_lin_cols);
           free(temp_lin_vals);
-          goto DONE;
+          goto SETUP_ERROR;
         }
 
         cuopt_int_t *lin_cols = malloc(lin_nz * sizeof(cuopt_int_t));
@@ -749,7 +749,7 @@ int main(int argc, char *argv[])
           free(temp_q_row);
           free(temp_q_col);
           free(temp_q_coef);
-          goto DONE;
+          goto SETUP_ERROR;
         }
 
         cuopt_int_t *q_row = malloc(qnz * sizeof(cuopt_int_t));
@@ -788,7 +788,7 @@ int main(int argc, char *argv[])
         if (status != CUOPT_SUCCESS)
         {
           printOut(gev, "Error adding quadratic constraint %d: %d\n", i, status);
-          goto DONE;
+          goto SETUP_ERROR;
         }
       }
     }
@@ -798,7 +798,7 @@ int main(int argc, char *argv[])
     status = cuOptReadProblem(optGetStrStr(opt, "prob_read", filename), &problem);
     if (status != CUOPT_SUCCESS) {
       printOut(gev, "Error creating problem from MPS file: %d\n", status);
-      goto DONE;
+      goto SETUP_ERROR;
     }
   }
 
@@ -832,7 +832,7 @@ int main(int argc, char *argv[])
     if (status != CUOPT_SUCCESS)
     {
       printOut(gev, "Error setting MIP start.\n");
-      goto DONE;
+      goto SETUP_ERROR;
     }
     printOut(gev, "MIP start has been set.\n");
   }
@@ -865,7 +865,7 @@ int main(int argc, char *argv[])
     FILE *cuoptlogfile=fopen(logfilename,"r");
     if (!cuoptlogfile) {
       printOut(gev, "Error opening cuopt log file\n");
-      goto DONE;
+      goto SETUP_ERROR;
     }
     char line[256];
     while (fgets(line, sizeof(line), cuoptlogfile) != NULL) {
@@ -881,14 +881,14 @@ int main(int argc, char *argv[])
 
   status = cuOptGetTerminationStatus(solution, &termination_status);
   if (status != CUOPT_SUCCESS) {
-    printOut(gev, "Error getting termination status: %d\n", status);    
-    goto DONE;
+    printOut(gev, "Error getting termination status: %d\n", status);
+    goto SOLVER_ERROR;
   }
 
   status = cuOptGetSolveTime(solution, &solution_time);
   if (status != CUOPT_SUCCESS) {
     printOut(gev, "Error getting solve time: %d\n", status);
-    goto DONE;
+    goto SOLVER_ERROR;
   }
   gmoSetHeadnTail(gmo, gmoHresused, solution_time);
 
@@ -1018,7 +1018,7 @@ int main(int argc, char *argv[])
     status = cuOptGetObjectiveValue(solution, &objective_value);
     if (status != CUOPT_SUCCESS) {
       printOut(gev, "Error getting objective value: %d\n", status);
-      goto DONE;
+      goto SOLVER_ERROR;
     }
     gmoSetHeadnTail(gmo, gmoHobjval, objective_value);
 
@@ -1027,7 +1027,7 @@ int main(int argc, char *argv[])
       status = cuOptGetSolutionBound(solution, &solution_bound);
       if (status != CUOPT_SUCCESS) {
         printOut(gev, "Error getting solution bound: %d\n", status);
-        goto DONE;
+        goto SOLVER_ERROR;
       }
       gmoSetHeadnTail(gmo, gmoTmipbest, solution_bound);
 #if defined(GMOAPIVERSION) && GMOAPIVERSION >= 30
@@ -1042,7 +1042,7 @@ int main(int argc, char *argv[])
     status = cuOptGetPrimalSolution(solution, objective_coefficients); // reuse n-vector
     if (status != CUOPT_SUCCESS) {
       printOut(gev, "Error getting primal solution: %d\n", status);
-      goto DONE;
+      goto SOLVER_ERROR;
     }
 
     if(fp_mip_trace)
@@ -1057,13 +1057,13 @@ int main(int argc, char *argv[])
     if (status != CUOPT_SUCCESS)
     {
       printOut(gev, "Error querying presolve option.\n");
-      goto DONE;
+      goto SOLVER_ERROR;
     }
     status = cuOptGetIntegerParameter(settings, CUOPT_DUAL_POSTSOLVE, &dual_postsolve);
     if (status != CUOPT_SUCCESS)
     {
       printOut(gev, "Error querying dual_postsolve option.\n");
-      goto DONE;
+      goto SOLVER_ERROR;
     }
 
     // Marginals are only available for continuous models (LP, RMIP, QP) without quadratic
@@ -1082,7 +1082,7 @@ int main(int argc, char *argv[])
         printOut(gev, "Error getting dual solution: %d\n", status);
         free(raw_duals);
         free(final_duals);
-        goto DONE;
+        goto SOLVER_ERROR;
       }
       for (int i = 0; i < num_constraints; i++)
         final_duals[i] = gams2cuopt_row ? raw_duals[gams2cuopt_row[i]] : raw_duals[i];
@@ -1095,7 +1095,7 @@ int main(int argc, char *argv[])
         free(raw_duals);
         free(final_duals);
         free(reduced_costs);
-        goto DONE;
+        goto SOLVER_ERROR;
       }
 
       // Same as gmoSetSolution, but GMO computes the row levels itself
@@ -1142,13 +1142,24 @@ int main(int argc, char *argv[])
     }
     mip_trace_line('E', 0, 0, total_elapsed, GMS_SV_NA, solution_bound);
   }
+  goto UNLOAD;
+
+  // Without a solution file, GAMS could only report a system failure
+SETUP_ERROR: // options, settings or model could not be passed to cuOpt
+  gmoSolveStatSet(gmo, gmoSolveStat_SetupErr);
+  gmoModelStatSet(gmo, gmoModelStat_ErrorNoSolution);
+  goto UNLOAD;
+
+SOLVER_ERROR: // cuOpt solved the model, but its results could not be queried
+  gmoSolveStatSet(gmo, gmoSolveStat_SolverErr);
+  gmoModelStatSet(gmo, gmoModelStat_ErrorNoSolution);
+
 UNLOAD:
   status = gmoUnloadSolutionLegacy(gmo);
   if (status) {
     printOut(gev, "Problems unloading solution\n");
   }
 
-DONE:
   cuOptDestroyProblem(&problem);
   cuOptDestroySolverSettings(&settings);
   cuOptDestroySolution(&solution);
