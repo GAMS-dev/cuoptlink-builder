@@ -19,6 +19,7 @@ import os
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -511,6 +512,69 @@ class TimeoutErrorHandlingTest(unittest.TestCase):
                     fc._get_asset_urls(["some-asset.zip"])
 
         self.assertIn("404", out.getvalue())
+
+
+class FailedInstallTest(TempGamsDirMixin, unittest.TestCase):
+    """A failing installation must change nothing, or at least be possible to uninstall."""
+
+    def install(self, **patches) -> str:
+        def download(url: str, path: str) -> None:
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("release/gmscuopt.out", "binary")
+                archive.writestr("release/" + fc.CUOPT_CONFIG_FILE, CUOPT_RELEASE_YAML)
+
+        defaults = {
+            "_get_architecture": lambda: "x86_64",
+            "_get_asset_urls": lambda names, release_tag=None: names,
+            "_download": download,
+            "_test_installation": lambda gams_dir: None,
+        }
+        out = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for name, value in {**defaults, **patches}.items():
+                stack.enter_context(mock.patch.object(fc, name, value))
+            stack.enter_context(contextlib.redirect_stdout(out))
+            try:
+                fc._execute_install(self.gams_dir, "13", False, None)
+            except (SystemExit, OSError) as e:
+                self.error = e
+            else:
+                self.error = None
+        return out.getvalue()
+
+    def uninstall(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(fc, "_get_architecture", lambda: "x86_64"):
+                fc._execute_uninstall(self.gams_dir)
+
+    def test_install_and_uninstall(self):
+        self.install()
+        self.assertIsNone(self.error)
+        self.assertTrue(os.path.exists(os.path.join(self.gams_dir, "gmscuopt.out")))
+        self.assertIn("cuopt:", self.read(fc.CONFIG_FILE))
+        self.uninstall()
+        self.assertEqual(os.listdir(self.gams_dir), [])
+
+    def test_unsupported_config_changes_nothing(self):
+        for original in ("other: {a: 1}\n", "solverConfig: [unterminated\n", "just a scalar\n"):
+            with self.subTest(original=original):
+                self.write(fc.CONFIG_FILE, original)
+                out = self.install(_pyyaml=None)
+                self.assertIsInstance(self.error, SystemExit)
+                self.assertIn("Nothing has been installed", out)
+                self.assertIn("pyyaml", out)
+                self.assertEqual(os.listdir(self.gams_dir), [fc.CONFIG_FILE])
+                self.assertEqual(self.read(fc.CONFIG_FILE), original)
+
+    def test_uninstall_after_failed_copy(self):
+        def extract(path: str, directory: str) -> None:
+            self.write("gmscuopt.out", "bin")
+            raise OSError("No space left on device")
+
+        self.install(_extract=extract)
+        self.assertIsInstance(self.error, OSError)
+        self.uninstall()
+        self.assertEqual(os.listdir(self.gams_dir), [])
 
 
 class CliCompatibilityTest(unittest.TestCase):
