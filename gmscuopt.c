@@ -7,6 +7,9 @@
 #include <errno.h>
 #include <ctype.h>
 #include <math.h>
+#include <time.h>
+#include <pthread.h>
+#include <semaphore.h>
 #include "gmomcc.h"
 #include "gevmcc.h"
 #include "optcc.h"
@@ -24,6 +27,44 @@ printOut (gevHandle_t gev, char *fmt, ...)
   va_end(argp);
     gevLogStatPChar(gev, msg);
   return rc;
+}
+
+// Copies cuOpt's log file to the GAMS log while cuOpt is writing it. cuOptSetLogCallback is no
+// alternative, since it only gets the lines written by the thread that called cuOptSolve, and the
+// concurrent LP solvers, MIP heuristics and branch-and-bound run in other threads.
+typedef struct log_forward_s
+{
+  gevHandle_t gev;
+  const char *filename;
+  sem_t stop;
+} log_forward_t;
+
+static void *log_forward(void *data)
+{
+  log_forward_t *fwd = (log_forward_t *)data;
+  FILE *fp = NULL;
+  char line[1024];
+  int stopped = 0;
+  while (1)
+  {
+    if (!fp)
+      fp = fopen(fwd->filename, "r"); // is created by cuOptSolve
+    if (fp)
+    {
+      while (fgets(line, sizeof(line), fp))
+        gevLogStatPChar(fwd->gev, line);
+      clearerr(fp); // continue after the end of file once cuOpt has written more
+    }
+    if (stopped) // the file was complete before this last pass
+      break;
+    struct timespec wakeup;
+    clock_gettime(CLOCK_REALTIME, &wakeup);
+    wakeup.tv_sec += 1;
+    stopped = sem_timedwait(&fwd->stop, &wakeup) == 0;
+  }
+  if (fp)
+    fclose(fp);
+  return NULL;
 }
 
 static char fln_mip_trace[256];
@@ -806,13 +847,10 @@ int main(int argc, char *argv[])
   gevGetScratchName(gev, "cuopt", logfilename);
   cuOptSetParameter(settings, CUOPT_LOG_FILE, logfilename);
   int loglevel = gevGetIntOpt(gev, gevLogOption);
-  if (loglevel != 3) {
-    if ((loglevel==0) || (loglevel==2)) {
-      cuOptSetIntegerParameter(settings, CUOPT_LOG_TO_CONSOLE, 0);
-    } else if (loglevel==4) {
-      cuOptSetIntegerParameter(settings, CUOPT_LOG_TO_CONSOLE, 1);
-    }
-  }
+  // cuOpt writes to the console itself, unless the GAMS log (also) goes to a file
+  int forward_log = loglevel == 2 || loglevel == 4;
+  if (loglevel == 0 || forward_log)
+    cuOptSetIntegerParameter(settings, CUOPT_LOG_TO_CONSOLE, 0);
 
   // Maybe add mip start
   if(mipstart)
@@ -838,8 +876,24 @@ int main(int argc, char *argv[])
   }
 
   context.tstart = gevTimeJNow(gev);
+  log_forward_t fwd = {.gev = gev, .filename = logfilename};
+  pthread_t fwd_thread;
+  if (forward_log)
+  {
+    sem_init(&fwd.stop, 0, 0);
+    if (pthread_create(&fwd_thread, NULL, log_forward, &fwd))
+    {
+      printOut(gev, "WARNING: Could not start a thread for the cuOpt log.\n");
+      forward_log = 0;
+    }
+  }
   // Solve the problem
   status = cuOptSolve(problem, settings, &solution);
+  if (forward_log)
+  {
+    sem_post(&fwd.stop);
+    pthread_join(fwd_thread, NULL);
+  }
   if (status != CUOPT_SUCCESS) {
     char errmsg[1024] = "";
     // cuOptSolve returns no solution object if cuOpt throws (since 26.12 also for rejected QCPs),
@@ -859,19 +913,6 @@ int main(int argc, char *argv[])
       gmoModelStatSet(gmo, gmoModelStat_ErrorNoSolution);
     }
     goto UNLOAD;
-  }
-
-  if (loglevel == 2) { // sorry no cuOpt log for logOption=4 in the log file
-    FILE *cuoptlogfile=fopen(logfilename,"r");
-    if (!cuoptlogfile) {
-      printOut(gev, "Error opening cuopt log file\n");
-      goto SETUP_ERROR;
-    }
-    char line[256];
-    while (fgets(line, sizeof(line), cuoptlogfile) != NULL) {
-      printOut(gev, "%s", line);
-    }
-    fclose(cuoptlogfile);
   }
 
   // Get solution information
