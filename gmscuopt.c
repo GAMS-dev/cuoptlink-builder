@@ -67,6 +67,24 @@ static void *log_forward(void *data)
   return NULL;
 }
 
+// cuOpt uses +-1e20 or +-infinity while no MIP bound is known, GAMS uses NA (2e300)
+#define NO_BOUND(x) (!(fabs(x) < 1e20))
+
+// cuOpt checks incumbents of its early heuristics against the default instead of the given gap
+// tolerances, and then reports FeasibleFound instead of Optimal
+static int mip_gap_reached(cuOptSolution solution, cuOptSolverSettings settings)
+{
+  cuopt_float_t obj, bound, gap, abs_tol, rel_tol;
+  if (cuOptGetObjectiveValue(solution, &obj) != CUOPT_SUCCESS ||
+      cuOptGetSolutionBound(solution, &bound) != CUOPT_SUCCESS ||
+      cuOptGetMIPGap(solution, &gap) != CUOPT_SUCCESS ||
+      cuOptGetFloatParameter(settings, CUOPT_MIP_ABSOLUTE_GAP, &abs_tol) != CUOPT_SUCCESS ||
+      cuOptGetFloatParameter(settings, CUOPT_MIP_RELATIVE_GAP, &rel_tol) != CUOPT_SUCCESS ||
+      NO_BOUND(bound))
+    return 0;
+  return fabs(obj - bound) <= abs_tol || gap <= rel_tol;
+}
+
 static char fln_mip_trace[256];
 static char mip_trace_id[32] = "";
 static FILE *fp_mip_trace = NULL;
@@ -235,10 +253,7 @@ int main(int argc, char *argv[])
       optGetStrStr(opt, "miptrace", fln_mip_trace);
       char sval2[256];
       if (mip_trace_open(fln_mip_trace, "cuOpt", gmoOptFile(gmo), gmoNameInput(gmo, sval2)))
-      {
-        printOut(gev, "Error opening trace file >%s<!", sval2);
-        goto SETUP_ERROR;
-      }
+        printOut(gev, "WARNING: Could not open MIP trace file >%s<, continuing without a trace.\n", fln_mip_trace);
     }
     else
       printOut(gev, "WARNING: Enabling a MIP trace is only allowed for model type MIP!\n");
@@ -952,6 +967,7 @@ int main(int argc, char *argv[])
 
   int is_mip = has_integer_vars && (gmoModelType(gmo) == gmoProc_mip || gmoModelType(gmo) == gmoProc_miqcp);
   int have_solution = 0;
+  int gap_reached = 0; // MIP solved to optimality within the gap tolerances
   int limit_point = 0; // continuous model stopped by an iteration/time limit
   gmoSolveStatSet(gmo, gmoSolveStat_Normal);
   gmoModelStatSet(gmo, gmoModelStat_NoSolutionReturned);
@@ -960,6 +976,7 @@ int main(int argc, char *argv[])
     case CUOPT_TERMINATION_STATUS_OPTIMAL:
       gmoModelStatSet(gmo, gmoModelStat_OptimalGlobal);
       have_solution = 1;
+      gap_reached = is_mip;
       break;
     // For infeasible/unbounded problems cuOpt returns no (or an empty) primal solution
     case CUOPT_TERMINATION_STATUS_INFEASIBLE:
@@ -993,7 +1010,8 @@ int main(int argc, char *argv[])
     case CUOPT_TERMINATION_STATUS_FEASIBLE_FOUND:
       gmoModelStatSet(gmo, is_mip ? gmoModelStat_Integer : gmoModelStat_Feasible);
       have_solution = 1;
-      if (is_mip)
+      gap_reached = is_mip && mip_gap_reached(solution, settings);
+      if (is_mip && !gap_reached)
       {
         // cuOpt reports FeasibleFound (not a limit status) when the MIP stops with an incumbent
         // before the gap tolerances are met, so figure out which limit was hit.
@@ -1071,6 +1089,13 @@ int main(int argc, char *argv[])
         goto SOLVER_ERROR;
       }
       gmoSetHeadnTail(gmo, gmoTmipbest, solution_bound);
+      // Like CPLEX, claim proven optimality only if no gap is left within the tolerances
+      if (gap_reached && !NO_BOUND(solution_bound))
+      {
+        double zero_gap = fabs(objective_value) > 1.0 ? 1e-6 * fabs(objective_value) : 1e-6;
+        gmoModelStatSet(gmo, fabs(objective_value - solution_bound) > zero_gap ? gmoModelStat_Integer
+                                                                              : gmoModelStat_OptimalGlobal);
+      }
 #if defined(GMOAPIVERSION) && GMOAPIVERSION >= 30
       // gap tail records were introduced with GMO API version 30
       cuopt_float_t mip_gap;
@@ -1171,17 +1196,18 @@ int main(int argc, char *argv[])
     if (request_marginals == 2 && !have_marginals && gmoSolveStat(gmo) == gmoSolveStat_Normal)
       gmoSolveStatSet(gmo, gmoSolveStat_Solver);
   }
-  else if (fp_mip_trace) // no solution
+  else // no solution
   {
-    double total_elapsed = (gevTimeJNow(gev) - context.tstart) * 3600.0 * 24.0;
-    solution_bound = GMS_SV_NA;
-    if ((gmoModelType(gmo) == gmoProc_mip || gmoModelType(gmo) == gmoProc_miqcp) && has_integer_vars)
+    if (is_mip && cuOptGetSolutionBound(solution, &solution_bound) != CUOPT_SUCCESS)
+      solution_bound = GMS_SV_NA;
+    // the bound is also of interest if a limit was hit before finding a solution
+    if (is_mip && gmoModelStat(gmo) == gmoModelStat_NoSolutionReturned && !NO_BOUND(solution_bound))
+      gmoSetHeadnTail(gmo, gmoTmipbest, solution_bound);
+    if (fp_mip_trace)
     {
-      status = cuOptGetSolutionBound(solution, &solution_bound);
-      if (status != CUOPT_SUCCESS)
-        solution_bound = GMS_SV_NA;
+      double total_elapsed = (gevTimeJNow(gev) - context.tstart) * 3600.0 * 24.0;
+      mip_trace_line('E', 0, 0, total_elapsed, GMS_SV_NA, solution_bound);
     }
-    mip_trace_line('E', 0, 0, total_elapsed, GMS_SV_NA, solution_bound);
   }
   goto UNLOAD;
 
@@ -1263,8 +1289,6 @@ int mip_trace_close()
   return (0 == rc) ? 0 : 1;
 } /* mip_trace_close */
 
-#define bnd_na(x) x == GMS_SV_NA || x == HUGE_VAL || x == -HUGE_VAL
-
 int mip_trace_line(char seriesID, double node, int giveint,
                    double seconds, double bestint, double bestbnd)
 {
@@ -1273,9 +1297,10 @@ int mip_trace_line(char seriesID, double node, int giveint,
   if (NULL == fp_mip_trace)
     return -1; /* not open: error */
 
+  flockfile(fp_mip_trace); // cuOpt can report solutions from different threads
   if (giveint)
   {
-    if (bnd_na(bestbnd))
+    if (NO_BOUND(bestbnd))
       rc = fprintf(fp_mip_trace, "%d, %c, %g, %.15g, %.15g, na\n", mip_trace_seq,
                    isalnum(seriesID) ? seriesID : 'X',
                    node, seconds, bestint);
@@ -1286,17 +1311,18 @@ int mip_trace_line(char seriesID, double node, int giveint,
   }
   else
   {
-    if (bnd_na(bestbnd))
+    if (NO_BOUND(bestbnd))
       rc = fprintf(fp_mip_trace, "%d, %c, %g, %.15g, na, na\n", mip_trace_seq,
                    isalnum(seriesID) ? seriesID : 'X',
                    node, seconds);
     else
-      rc = fprintf(fp_mip_trace, "%d, %c, %g, %.15g, na, %g\n", mip_trace_seq,
+      rc = fprintf(fp_mip_trace, "%d, %c, %g, %.15g, na, %.15g\n", mip_trace_seq,
                    isalnum(seriesID) ? seriesID : 'X',
                    node, seconds, bestbnd);
   }
   fflush(fp_mip_trace);
   mip_trace_seq++;
+  funlockfile(fp_mip_trace);
 
   return rc;
 } /* mip_trace_line */
