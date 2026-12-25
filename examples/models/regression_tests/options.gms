@@ -42,3 +42,8 @@ check('optcr')
 option optcr = 1e-4, threads = -2;
 Solve m minimizing z using mip;
 check('threads')
+
+* a single thread (is raised to cuOpt's MIP minimum of 2 by the link)
+option threads = 1;
+Solve m minimizing z using mip;
+check('threads=1')

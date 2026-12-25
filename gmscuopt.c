@@ -233,7 +233,14 @@ int main(int argc, char *argv[])
   // which cuOpt's num_cpu_threads (>= -1) would reject.
   if (gevGetIntOpt(gev, gevThreadsRaw) != 0)
   {
-    status = cuOptSetIntegerParameter(settings, CUOPT_NUM_CPU_THREADS, gevThreads(gev));
+    int threads = gevThreads(gev);
+    // cuOpt's MIP solver refuses to run with fewer than 2 CPU threads
+    if (threads < 2 && (gmoModelType(gmo) == gmoProc_mip || gmoModelType(gmo) == gmoProc_miqcp))
+    {
+      printOut(gev, "WARNING: cuOpt needs at least 2 CPU threads for MIP. Increasing Threads from %d to 2.\n", threads);
+      threads = 2;
+    }
+    status = cuOptSetIntegerParameter(settings, CUOPT_NUM_CPU_THREADS, threads);
     if (status != CUOPT_SUCCESS) {
       printOut(gev, "Error setting number of CPU threads: %d\n", status);
       goto DONE;
