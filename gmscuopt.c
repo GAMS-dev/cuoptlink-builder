@@ -900,6 +900,7 @@ int main(int argc, char *argv[])
   pthread_t fwd_thread;
   if (forward_log)
   {
+    remove(logfilename); // still has the log of the previous solve, GAMS reuses the scratch names
     sem_init(&fwd.stop, 0, 0);
     if (pthread_create(&fwd_thread, NULL, log_forward, &fwd))
     {
