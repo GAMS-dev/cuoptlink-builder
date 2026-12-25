@@ -348,6 +348,11 @@ int main(int argc, char *argv[])
       double *marginals = (double *)malloc(sizeof(double) * nconstraints);
       gmoGetVarL(gmo, lvls);
       gmoGetEquM(gmo, marginals);
+      // cuOpt returns duals in the GAMS sign convention, but takes initial duals in that of the
+      // equivalent minimization problem
+      if (gmoSense(gmo) == gmoObj_Max)
+        for (int i = 0; i < nconstraints; i++)
+          marginals[i] = -marginals[i];
       cuopt_int_t pstatus, dstatus;
 #if CUOPT_INSTANTIATE_DOUBLE
       pstatus = cuOptSetInitialPrimalSolution(settings, lvls, nvars);
