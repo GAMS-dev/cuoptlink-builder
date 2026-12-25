@@ -30,6 +30,7 @@ New or changed cuOpt options go into `assets/optcuopt.def`. The loop in `gmscuop
 | Command | What it checks | GPU needed |
 |---|---|---|
 | `python3 tests/test-fetch-cuoptlink.py -v` | Unit tests of the installer script `fetch-cuoptlink.py` | no |
+| `python3 tests/test-link.py -g /path/to/gams` | Tests what the link sends to cuOpt and reports to GAMS, using the stand-in library `tests/fake_cuopt.c` | no |
 | `examples/models/regression_tests/run_tests.sh` | Self-checking models for duals, statuses, options, error handling and capability checks | yes |
 | `python3 tests/test-gamslib-cuopt.py` | Solves the models in `tests/baseline.txt` from the GAMS model library and compares the objectives with CPLEX | yes |
 

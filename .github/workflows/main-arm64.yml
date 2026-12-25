@@ -86,6 +86,9 @@ jobs:
             -L venvs/cu13/lib/python3.13/site-packages/libcuopt_client/lib64 -lcuopt_client
           patchelf --set-rpath \$ORIGIN gmscuopt-cu13.out
 
+      - name: Test the link without a GPU (compiled with a stand-in for cuOpt)
+        run: python3 tests/test-link.py -g gamsdist -v
+
       # Collect dependencies for link and runtime convenience archive
       - name: Prepare release artifact and runtime bundle
         run: |
