@@ -20,7 +20,7 @@ printOut (gevHandle_t gev, char *fmt, ...)
 {
   va_list argp;
   int rc = 0;
-  char msg[256];
+  char msg[2048]; // cuOpt error messages can have up to 1024 characters
 
   va_start (argp, fmt);
   rc = vsnprintf(msg, sizeof(msg), fmt, argp);
@@ -113,21 +113,21 @@ int main(int argc, char *argv[])
   char msg[256], filename[256];
 
   if (!gevCreate(&gev,msg,sizeof(msg))) {
-    printf("Error creating GEV: %s\n", msg);
+    fprintf(stderr, "Error creating GEV: %s\n", msg);
     goto GAMSDONE;
   }
   if (!gmoCreate(&gmo,msg,sizeof(msg))) {
-    printf("Error creating GMO: %s\n", msg);
+    fprintf(stderr, "Error creating GMO: %s\n", msg);
     goto GAMSDONE;
   }
   if (!optCreate(&opt,msg,sizeof(msg))) {
-    printf("Error creating OPT: %s\n", msg);
+    fprintf(stderr, "Error creating OPT: %s\n", msg);
     goto GAMSDONE;
   }
 
   status = gevInitEnvironmentLegacy(gev,argv[1]);
   if (status) {
-    printf("Could not initialize GEV: %d\n", status);
+    fprintf(stderr, "Could not initialize GEV: %d\n", status);
     goto GAMSDONE;
   }
 
@@ -1134,10 +1134,12 @@ int main(int argc, char *argv[])
 
     // Marginals are only available for continuous models (LP, RMIP, QP) without quadratic
     // constraints: cuOpt returns NaN duals for problems with quadratic constraints. Duals of an
-    // unfinished (limit) iterate are not meaningful, and presolve without dual postsolve drops them.
+    // unfinished iterate (limit, first_primal_feasible) are not meaningful, and presolve without
+    // dual postsolve drops them.
     // cuOpt already returns duals in the GAMS sign convention (also for maximization problems).
     int have_marginals = 0;
-    if (request_marginals && !limit_point && !has_integer_vars && num_quad_constraints == 0 &&
+    int is_optimal = gmoModelStat(gmo) == gmoModelStat_OptimalGlobal;
+    if (request_marginals && is_optimal && !has_integer_vars && num_quad_constraints == 0 &&
         (!presolve || dual_postsolve))
     {
       cuopt_float_t *raw_duals = malloc(num_constraints * sizeof(cuopt_float_t));
@@ -1179,10 +1181,10 @@ int main(int argc, char *argv[])
     {
       if (request_marginals == 1 || request_marginals == 2)
       {
-        if (limit_point)
-          printOut(gev, "WARNING: No marginals are returned for a solve stopped by a limit.\n");
-        else if (has_integer_vars)
+        if (has_integer_vars)
           printOut(gev, "WARNING: cuOpt link does not currently support continuous subproblem solves for MIP marginals.\n");
+        else if (!is_optimal)
+          printOut(gev, "WARNING: No marginals are returned for a solve stopped before optimality.\n");
         else if (num_quad_constraints > 0)
           printOut(gev, "WARNING: cuOpt does not return dual solutions for models with quadratic constraints.\n");
         else
@@ -1251,9 +1253,13 @@ UNLOAD:
     mip_trace_close();
 
 GAMSDONE:
-  gmoFree(&gmo);
-  gevFree(&gev);
-  optFree(&opt);
+  // freeing an object whose library could not be loaded aborts
+  if (gmo)
+    gmoFree(&gmo);
+  if (gev)
+    gevFree(&gev);
+  if (opt)
+    optFree(&opt);
 
   return 0;
 
