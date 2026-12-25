@@ -376,7 +376,8 @@ int main(int argc, char *argv[])
   }
 
   // Try taking primal or dual (marginal) values from user (for LPs with rows, PDLP cannot run without)
-  if (gmoModelType(gmo) == gmoProc_lp && num_constraints > 0 && !optGetDefinedStr(opt, "prob_read"))
+  if ((gmoModelType(gmo) == gmoProc_lp || gmoModelType(gmo) == gmoProc_rmip) && num_constraints > 0 &&
+      !optGetDefinedStr(opt, "prob_read"))
   {
     cuopt_int_t chosen_method;
     status = cuOptGetIntegerParameter(settings, CUOPT_METHOD, &chosen_method);
@@ -433,6 +434,10 @@ int main(int argc, char *argv[])
         goto SETUP_ERROR;
       }
       printOut(gev, "Initial primal and dual solutions have been set.\n");
+      cuopt_int_t presolver;
+      if (cuOptGetIntegerParameter(settings, CUOPT_PRESOLVE, &presolver) == CUOPT_SUCCESS && presolver == 1)
+        printOut(gev, "WARNING: cuOpt skips Papilo presolve (presolve 1) if it gets an initial solution. "
+                 "Set the model attribute bratio to 1 to solve without one, or use PSLP (presolve 2).\n");
     }
   }
 

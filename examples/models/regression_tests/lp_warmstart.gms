@@ -19,7 +19,7 @@ objmin.. z =e=  sum((i,j), c(i,j)*x(i,j));
 objmax.. z =e= -sum((i,j), c(i,j)*x(i,j));
 Model mMin /sup, dem, objmin/
       mMax /sup, dem, objmax/;
-option lp = cuopt;
+option lp = cuopt, rmip = cuopt;
 
 $onEcho > cuopt.opt
 method 1
@@ -29,17 +29,19 @@ mMax.optfile = 1;
 
 * bratio=1 suppresses the starting point, bratio=0 always passes it
 Scalar cold, obj;
-$macro check(m,sense) \
+$macro check(m,sense,type) \
    m.bratio = 1; \
-   Solve m sense z using lp; \
+   Solve m sense z using type; \
    abort$(m.modelstat <> %modelStat.optimal%) 'cold start not optimal', m.modelstat; \
    cold = m.iterusd; \
    obj = z.l; \
    m.bratio = 0; \
-   Solve m sense z using lp; \
+   Solve m sense z using type; \
    abort$(m.modelstat <> %modelStat.optimal%) 'warm start not optimal', m.modelstat; \
    abort$(abs(z.l - obj) > 1e-3*abs(obj)) 'warm start changes the objective', obj, z.l; \
    abort$(m.iterusd > 0.2*cold) 'warm start does not save enough iterations', cold, m.iterusd;
 
-check(mMin,minimizing)
-check(mMax,maximizing)
+check(mMin,minimizing,lp)
+check(mMax,maximizing,lp)
+check(mMin,minimizing,rmip)
+check(mMax,maximizing,rmip)
