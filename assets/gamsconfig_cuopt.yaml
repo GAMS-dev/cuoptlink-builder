@@ -1,7 +1,7 @@
 solverConfig:
   - cuopt:
       minVersion: 54
-      fileType: 1001
+      fileType: 1011
       dictType: 0
       licCodes: 000102030405
       scriptName: gmscuopt.run

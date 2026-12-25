@@ -232,8 +232,13 @@ def _download(url: str, path: str) -> None:
         raise SystemExit(1) from e
 
 
-def _extract(path: str, directory: str) -> list[str]:
-    names = []
+def _get_file_names(path: str) -> list[str]:
+    with zipfile.ZipFile(path) as archive:
+        names = [os.path.basename(info.filename) for info in archive.infolist() if not info.is_dir()]
+    return [name for name in names if name]
+
+
+def _extract(path: str, directory: str) -> None:
     with zipfile.ZipFile(path) as archive:
         for info in archive.infolist():
             if info.is_dir():
@@ -250,9 +255,6 @@ def _extract(path: str, directory: str) -> list[str]:
             mode = (info.external_attr >> 16) & 0o777
             if mode:
                 os.chmod(target_path, mode)
-
-            names.append(name)
-    return names
 
 
 def _backup_config(gams_dir: str, installed_files: list[str]) -> None:
@@ -658,6 +660,58 @@ def _strip_solver_config(text: str) -> str:
     return "\n".join(remaining) + "\n" if remaining else ""
 
 
+def _update_solver_config(text: str, entries: list[str]) -> str | None:
+    """Replace the entry between the markers of an earlier installation.
+
+    Returns None if there is no such entry, or if other solvers were added
+    between the markers. Everything outside of the markers is kept as it is.
+    """
+    lines = text.splitlines()
+    stripped = [line.strip() for line in lines]
+    try:
+        start = stripped.index(MARKER_BEGIN) + 1
+        end = stripped.index(MARKER_END, start)
+    except ValueError:
+        return None
+
+    block = lines[start:end]
+    indent = _get_entry_indent(block)
+    if indent is None or sum(line.startswith(f"{indent}- ") for line in block) != 1:
+        return None
+
+    # the block also holds the section header if the installer created the section
+    header = [line for line in block[:1] if line.startswith(f"{SOLVER_CONFIG_SECTION}:")]
+    updated = [*lines[:start], *header, *_reindent(entries, indent), *lines[end:]]
+    return "\n".join(updated) + "\n"
+
+
+def _has_cuopt(config_path: str) -> bool:
+    solver_config = _load_config(config_path).get(SOLVER_CONFIG_SECTION)
+    if isinstance(solver_config, list):
+        return any(isinstance(item, dict) and SOLVER_NAME in item for item in solver_config)
+    return isinstance(solver_config, dict) and SOLVER_NAME in solver_config
+
+
+def _check_config(gams_dir: str) -> None:
+    """Stop before anything is changed if the solver could not be registered later."""
+    config_path = os.path.join(gams_dir, CONFIG_FILE)
+    if not os.path.isfile(config_path):
+        return
+
+    try:
+        if not _has_cuopt(config_path):
+            with open(config_path, encoding="utf-8") as file:
+                _find_section(file.read().splitlines(), SOLVER_CONFIG_SECTION, config_path)
+    except SystemExit:
+        if _pyyaml is None:
+            print(
+                "Without the Python package `pyyaml`, only simple YAML files are supported. "
+                "Installing it (`pip install pyyaml`) may help."
+            )
+        print("Nothing has been installed.")
+        raise
+
+
 def _merge_cuopt_config(gams_dir: str) -> None:
     cuopt_cfg = os.path.join(gams_dir, CUOPT_CONFIG_FILE)
     if not os.path.isfile(cuopt_cfg):
@@ -667,15 +721,16 @@ def _merge_cuopt_config(gams_dir: str) -> None:
         config_path = os.path.join(gams_dir, CONFIG_FILE)
 
         if os.path.isfile(config_path):
-            config = _load_config(config_path)
-            solver_config = config.get(SOLVER_CONFIG_SECTION)
-            has_cuopt = False
-            if isinstance(solver_config, list):
-                has_cuopt = any(isinstance(item, dict) and SOLVER_NAME in item for item in solver_config)
-            elif isinstance(solver_config, dict):
-                has_cuopt = SOLVER_NAME in solver_config
+            if _has_cuopt(config_path):
+                with open(config_path, encoding="utf-8") as file:
+                    text = file.read()
+                updated = _update_solver_config(text, _get_solver_config(gams_dir))
+                if updated is not None and updated != text:
+                    with open(config_path, "w", encoding="utf-8") as file:
+                        file.write(updated)
+                    print(f"Updated `{SOLVER_NAME}` entry in `{CONFIG_FILE}`.")
+                    return
 
-            if has_cuopt:
                 print(f"`{SOLVER_NAME}` entry already exists in `{CONFIG_FILE}`. Skipping merge.")
                 return
 
@@ -782,24 +837,28 @@ def _execute_install(
     if cuda_runtime:
         archives.append(f"cu{cuda_version}-runtime-{architecture}.zip")
 
+    _check_config(gams_dir)
     urls = _get_asset_urls(archives, release_tag=release)
     installed_files = get_installed_files(gams_dir)
-    _backup_config(gams_dir, installed_files)
 
-    files = set(installed_files)
     with tempfile.TemporaryDirectory() as directory:
-        for name, url in zip(archives, urls):
-            archive_path = os.path.join(directory, name)
+        archive_paths = [os.path.join(directory, name) for name in archives]
+        for url, archive_path in zip(urls, archive_paths):
             _download(url, archive_path)
-            extracted_files = _extract(archive_path, gams_dir)
-            files.update(extracted_files)
+
+        files = set(installed_files)
+        for archive_path in archive_paths:
+            files.update(_get_file_names(archive_path))
+        files.discard(CUOPT_CONFIG_FILE)
+        files.discard(CONFIG_FILE)
+
+        # Record the files before copying them, so that uninstall also works after a failure
+        _backup_config(gams_dir, installed_files)
+        _set_installed_files(gams_dir, sorted(files))
+        for archive_path in archive_paths:
+            _extract(archive_path, gams_dir)
 
     _merge_cuopt_config(gams_dir)
-
-    files.discard(CUOPT_CONFIG_FILE)
-    files.discard(CONFIG_FILE)
-
-    _set_installed_files(gams_dir, sorted(files))
     print(f"Successfully installed `{SOLVER_NAME}` into `{gams_dir}`.")
 
     _test_installation(gams_dir)

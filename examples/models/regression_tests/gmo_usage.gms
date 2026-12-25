@@ -20,6 +20,19 @@ abort$(mN.modelstat <> %modelStat.optimal%) '=N= model not optimal', mN.modelsta
 abort$(abs(z.l - 1) > 1e-6 or abs(free1.l + 4) > 1e-6) 'wrong =N= solution', z.l, free1.l;
 abort$(abs(c1.m - 1) > 1e-6 or abs(x2.m - 1) > 1e-6) 'wrong marginals', c1.m, x2.m;
 
+* LP without rows (only variable bounds): cuOpt has no duals, but reduced costs are returned
+Variable y1 /lo 1, up 4/, y2 /lo -2, up 3/;
+Equation objb;
+objb.. z =e= 2*y1 - 3*y2;
+Model mB /objb/;
+option lp = cuopt;
+Solve mB minimizing z using lp;
+abort$(mB.modelstat <> %modelStat.optimal%) 'bounds-only min LP not optimal', mB.modelstat;
+abort$(abs(z.l + 7) > 1e-6 or abs(y1.m - 2) > 1e-6 or abs(y2.m + 3) > 1e-6) 'wrong bounds-only min LP solution', z.l, y1.m, y2.m;
+Solve mB maximizing z using lp;
+abort$(mB.modelstat <> %modelStat.optimal%) 'bounds-only max LP not optimal', mB.modelstat;
+abort$(abs(z.l - 14) > 1e-6 or abs(y1.m - 2) > 1e-6 or abs(y2.m + 3) > 1e-6) 'wrong bounds-only max LP solution', z.l, y1.m, y2.m;
+
 * MIP reports the best bound; iterations and nodes are not available from cuOpt
 Solve mMIP minimizing z using mip;
 abort$(mMIP.modelstat <> %modelStat.optimal%) 'MIP not optimal', mMIP.modelstat;

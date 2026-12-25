@@ -62,3 +62,23 @@ for (k = 2 to 3,
    abort$(m.solvestat <> %solveStat.iterationInterrupt%) 'unexpected solve status', k, m.solvestat;
    abort$(m.modelstat <> %modelStat.noSolutionReturned%) 'placeholder point must not be returned', k, m.modelstat;
 );
+
+* first_primal_feasible: the point is feasible (within the loose tolerance), but not optimal,
+* so it has no marginals either
+$onEcho > cuopt.op4
+method 1
+presolve 0
+first_primal_feasible 1
+absolute_primal_tolerance 1e-2
+relative_primal_tolerance 1e-2
+absolute_dual_tolerance 1e-9
+relative_dual_tolerance 1e-9
+absolute_gap_tolerance 1e-9
+relative_gap_tolerance 1e-9
+$offEcho
+m.iterlim = 2e9;
+m.optfile = 4;
+Solve m maximizing z using lp;
+abort$(m.solvestat <> %solveStat.normalCompletion%) 'first feasible point: unexpected solve status', m.solvestat;
+abort$(m.modelstat <> %modelStat.feasibleSolution%) 'first feasible point: unexpected model status', m.modelstat;
+abort$(mapVal(con.m('r1')) <> mapVal(na)) 'first feasible point must not have marginals';
