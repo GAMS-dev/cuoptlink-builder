@@ -250,10 +250,10 @@ int main(int argc, char *argv[])
   {
     if (gmoModelType(gmo) == gmoProc_mip || gmoModelType(gmo) == gmoProc_miqcp)
     {
-      optGetStrStr(opt, "miptrace", fln_mip_trace);
+      optGetStrStr(opt, "miptrace", filename);
       char sval2[256];
-      if (mip_trace_open(fln_mip_trace, "cuOpt", gmoOptFile(gmo), gmoNameInput(gmo, sval2)))
-        printOut(gev, "WARNING: Could not open MIP trace file >%s<, continuing without a trace.\n", fln_mip_trace);
+      if (mip_trace_open(filename, "cuOpt", gmoOptFile(gmo), gmoNameInput(gmo, sval2)))
+        printOut(gev, "WARNING: Could not open MIP trace file >%s<, continuing without a trace.\n", filename);
     }
     else
       printOut(gev, "WARNING: Enabling a MIP trace is only allowed for model type MIP!\n");
