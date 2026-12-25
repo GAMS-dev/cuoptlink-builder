@@ -658,6 +658,31 @@ def _strip_solver_config(text: str) -> str:
     return "\n".join(remaining) + "\n" if remaining else ""
 
 
+def _update_solver_config(text: str, entries: list[str]) -> str | None:
+    """Replace the entry between the markers of an earlier installation.
+
+    Returns None if there is no such entry, or if other solvers were added
+    between the markers. Everything outside of the markers is kept as it is.
+    """
+    lines = text.splitlines()
+    stripped = [line.strip() for line in lines]
+    try:
+        start = stripped.index(MARKER_BEGIN) + 1
+        end = stripped.index(MARKER_END, start)
+    except ValueError:
+        return None
+
+    block = lines[start:end]
+    indent = _get_entry_indent(block)
+    if indent is None or sum(line.startswith(f"{indent}- ") for line in block) != 1:
+        return None
+
+    # the block also holds the section header if the installer created the section
+    header = [line for line in block[:1] if line.startswith(f"{SOLVER_CONFIG_SECTION}:")]
+    updated = [*lines[:start], *header, *_reindent(entries, indent), *lines[end:]]
+    return "\n".join(updated) + "\n"
+
+
 def _merge_cuopt_config(gams_dir: str) -> None:
     cuopt_cfg = os.path.join(gams_dir, CUOPT_CONFIG_FILE)
     if not os.path.isfile(cuopt_cfg):
@@ -676,6 +701,15 @@ def _merge_cuopt_config(gams_dir: str) -> None:
                 has_cuopt = SOLVER_NAME in solver_config
 
             if has_cuopt:
+                with open(config_path, encoding="utf-8") as file:
+                    text = file.read()
+                updated = _update_solver_config(text, _get_solver_config(gams_dir))
+                if updated is not None and updated != text:
+                    with open(config_path, "w", encoding="utf-8") as file:
+                        file.write(updated)
+                    print(f"Updated `{SOLVER_NAME}` entry in `{CONFIG_FILE}`.")
+                    return
+
                 print(f"`{SOLVER_NAME}` entry already exists in `{CONFIG_FILE}`. Skipping merge.")
                 return
 
