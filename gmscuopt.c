@@ -312,8 +312,8 @@ int main(int argc, char *argv[])
     }
   }
 
-  // Try taking primal or dual (marginal) values from user (for LPs)
-  if (gmoModelType(gmo) == gmoProc_lp && !optGetDefinedStr(opt, "prob_read"))
+  // Try taking primal or dual (marginal) values from user (for LPs with rows, PDLP cannot run without)
+  if (gmoModelType(gmo) == gmoProc_lp && num_constraints > 0 && !optGetDefinedStr(opt, "prob_read"))
   {
     cuopt_int_t chosen_method;
     status = cuOptGetIntegerParameter(settings, CUOPT_METHOD, &chosen_method);
@@ -1064,8 +1064,8 @@ int main(int argc, char *argv[])
     {
       cuopt_float_t *raw_duals = malloc(num_constraints * sizeof(cuopt_float_t));
       double *final_duals = malloc(num_constraints * sizeof(double));
-      status = cuOptGetDualSolution(solution, raw_duals);
-      if (status != CUOPT_SUCCESS)
+      // cuOptGetDualSolution fails for models without rows (only variable bounds)
+      if (num_constraints > 0 && (status = cuOptGetDualSolution(solution, raw_duals)) != CUOPT_SUCCESS)
       {
         printOut(gev, "Error getting dual solution: %d\n", status);
         free(raw_duals);
